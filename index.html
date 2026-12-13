@@ -23,11 +23,13 @@
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
+  html, body { overflow-x: hidden; } /* beim Wischen ragt der Inhalt seitlich raus */
   body {
     margin: 0; background: var(--bg); color: var(--text);
     font: 16px/1.4 -apple-system, system-ui, sans-serif;
     padding: env(safe-area-inset-top) 16px calc(96px + env(safe-area-inset-bottom));
     -webkit-tap-highlight-color: transparent;
+    touch-action: pan-y; /* waagerechtes Wischen übernimmt die App selbst */
   }
   button { font: inherit; color: inherit; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; }
@@ -35,7 +37,11 @@
   .nav { background: none; border: 0; font-size: 28px; padding: 4px 14px; color: var(--accent); }
   .card { background: var(--card); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; }
   .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
-  .tile { background: var(--card); border-radius: 14px; padding: 12px 14px; }
+  .tile { background: var(--card); border-radius: 14px; padding: 12px 14px; border: 2px solid transparent; text-align: left; cursor: pointer; }
+  .tile[aria-pressed=true] { border-color: var(--accent); }
+  .line { display: flex; justify-content: space-between; padding: 6px 0; font-variant-numeric: tabular-nums; }
+  .line.total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 10px; font-weight: 600; }
+  .bar-row .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tile small { color: var(--muted); display: block; font-size: 13px; }
   .tile b { font-size: 19px; font-variant-numeric: tabular-nums; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 4px 8px; font-weight: 600; }
@@ -86,14 +92,15 @@
   <button class="nav" id="next" aria-label="Nächster Monat">›</button>
 </header>
 
+<main id="page">
 <div class="tiles">
-  <div class="tile"><small>Einnahmen</small><b id="ein" class="pos"></b></div>
-  <div class="tile"><small>Ausgaben</small><b id="aus" class="neg"></b></div>
-  <div class="tile"><small>Investiert</small><b id="inv"></b></div>
-  <div class="tile"><small>Übrig</small><b id="rest"></b></div>
+  <button class="tile" data-view="ein"><small>Einnahmen</small><b id="ein" class="pos"></b></button>
+  <button class="tile" data-view="aus"><small>Ausgaben</small><b id="aus" class="neg"></b></button>
+  <button class="tile" data-view="inv"><small>Investiert</small><b id="inv"></b></button>
+  <button class="tile" data-view="rest"><small>Übrig</small><b id="rest"></b></button>
 </div>
 
-<h2>Ausgaben nach Kategorie</h2>
+<h2 id="catsTitle">Ausgaben nach Kategorie</h2>
 <div class="card" id="cats"></div>
 
 <h2>Buchungen</h2>
@@ -111,6 +118,8 @@
   <label class="btn" for="restore">Sicherungskopie laden</label>
   <input type="file" id="restore" accept=".json,application/json">
 </div>
+
+</main>
 
 <button class="fab" id="add" aria-label="Barzahlung hinzufügen">+</button>
 
@@ -150,7 +159,14 @@ const KEY = 'ausgabentracker-v1';
 let data = JSON.parse(localStorage.getItem(KEY)) || emptyData();
 let month = new Date().toISOString().slice(0, 7);
 let editing = null;
-let openCat = null; // aufgeklappte Kategorie in der Übersicht
+let openCat = null; // aufgeklappte Gruppe in der Aufschlüsselung
+let view = 'aus'; // welche Kachel oben ausgewählt ist
+const VIEWS = { // Überschrift, Vorzeichen für die Summen, Text wenn leer
+  ein: ['Einnahmen nach Kategorie', 1, 'Keine Einnahmen in diesem Monat'],
+  aus: ['Ausgaben nach Kategorie', -1, 'Keine Ausgaben in diesem Monat'],
+  inv: ['Investiert nach Wertpapier', -1, 'Nichts investiert in diesem Monat'],
+  rest: ['So setzt sich „Übrig“ zusammen'],
+};
 
 const $ = id => document.getElementById(id);
 const eur = c => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -168,18 +184,55 @@ function shiftMonth(d) {
   render();
 }
 
-// Wischen nach links = nächster Monat, nach rechts = vorheriger (nur klar waagerechte Wischer, damit Scrollen nicht auslöst)
-let touchX = null, touchY = 0;
+// Monatswechsel mit Gleit-Animation: alter Monat gleitet raus, neuer kommt von der anderen Seite rein
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function setPage(x, opacity, transition) {
+  const p = $('page');
+  p.style.transition = transition;
+  p.style.transform = x ? `translateX(${x})` : '';
+  p.style.opacity = opacity;
+}
+function slideMonth(d) {
+  if (reduceMotion) return shiftMonth(d);
+  setPage(`${-d * 40}%`, 0, 'transform .15s ease-in, opacity .15s');
+  setTimeout(() => {
+    shiftMonth(d);
+    setPage(`${d * 40}%`, 0, 'none');
+    $('page').offsetWidth; // Startposition übernehmen, bevor die Rein-Animation beginnt
+    setPage('', '', 'transform .2s ease-out, opacity .2s');
+  }, 150);
+}
+
+// Wischen nach links = nächster Monat, nach rechts = vorheriger. Der Inhalt folgt dabei dem Finger.
+// Richtung wird nach den ersten 10 px festgelegt, damit normales Scrollen nichts verschiebt.
+let touchX = null, touchY = 0, dragging = false, dragX = 0;
 document.addEventListener('touchstart', e => {
-  touchX = e.touches.length === 1 && !e.target.closest('input, select') ? e.touches[0].clientX : null;
+  const ok = e.touches.length === 1 && !e.target.closest('input, select') && !document.querySelector('dialog[open]');
+  touchX = ok ? e.touches[0].clientX : null;
   touchY = e.touches[0].clientY;
+  dragging = false;
 }, { passive: true });
-document.addEventListener('touchend', e => {
-  if (touchX === null || document.querySelector('dialog[open]')) return;
-  const dx = e.changedTouches[0].clientX - touchX, dy = e.changedTouches[0].clientY - touchY;
+document.addEventListener('touchmove', e => {
+  if (touchX === null) return;
+  const dx = e.touches[0].clientX - touchX, dy = e.touches[0].clientY - touchY;
+  if (!dragging) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) { touchX = null; return; }
+    if (Math.abs(dx) <= 10) return;
+    dragging = true;
+  }
+  dragX = dx;
+  if (!reduceMotion) setPage(`${dx}px`, 1 - Math.min(Math.abs(dx) / 500, 0.4), 'none');
+}, { passive: true });
+function endTouch() {
+  const was = dragging;
   touchX = null;
-  if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) shiftMonth(dx < 0 ? 1 : -1);
-}, { passive: true });
+  dragging = false;
+  if (!was) return;
+  if (Math.abs(dragX) > 60) slideMonth(dragX < 0 ? 1 : -1);
+  else setPage('', '', 'transform .2s ease-out, opacity .2s'); // zu kurz gewischt: zurückschnappen
+}
+document.addEventListener('touchend', endTouch, { passive: true });
+document.addEventListener('touchcancel', endTouch, { passive: true });
 
 function render() {
   const [y, m] = month.split('-').map(Number);
@@ -191,17 +244,31 @@ function render() {
   $('rest').textContent = eur(s.rest);
   $('rest').className = s.rest < 0 ? 'neg' : 'pos';
 
-  // Kategorie antippen klappt ihre Buchungen darunter auf
-  const cats = Object.entries(s.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-  const max = cats.length ? cats[0][1] : 1;
-  $('cats').replaceChildren(...(cats.length ? cats.flatMap(([c, v]) => {
-    const open = openCat === c;
-    const btn = h('button', { className: 'bar-row', ariaExpanded: open },
-      h('span', { textContent: `${open ? '▾' : '▸'} ${c}` }), h('span', { textContent: eur(v) }),
-      h('div', { className: 'bar' }, h('i', { style: `width:${(v / max * 100).toFixed(1)}%` })));
-    btn.onclick = () => { openCat = open ? null : c; render(); };
-    return open ? [btn, h('ul', { className: 'sub' }, ...s.txs.filter(t => categoryOf(t, data) === c).map(txRow))] : [btn];
-  }) : [h('div', { className: 'empty', textContent: 'Keine Ausgaben in diesem Monat' })]));
+  // Angetippte Kachel bestimmt die Aufschlüsselung darunter
+  for (const b of document.querySelectorAll('.tile')) b.ariaPressed = b.dataset.view === view;
+  const [title, sign, emptyText] = VIEWS[view];
+  $('catsTitle').textContent = title;
+  if (view === 'rest') {
+    const line = (label, c, cls = '') => h('div', { className: 'line ' + cls }, h('span', { textContent: label }), h('span', { textContent: eur(c) }));
+    $('cats').replaceChildren(line('Einnahmen', s.ein), line('Ausgaben', -s.aus), line('Investiert', -s.inv),
+      line('Übrig', s.rest, 'total ' + (s.rest < 0 ? 'neg' : 'pos')));
+  } else {
+    // Gruppe antippen klappt ihre Buchungen darunter auf; Investiert nach Wertpapier, sonst nach Kategorie
+    const key = t => view === 'inv' ? (t.name || t.text) : categoryOf(t, data);
+    const mine = s.txs.filter(t => (CATEGORIES[categoryOf(t, data)] || 'aus') === view);
+    const sums = {};
+    for (const t of mine) sums[key(t)] = (sums[key(t)] || 0) + sign * t.cents;
+    const groups = Object.entries(sums).filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
+    const max = Math.max(1, ...groups.map(([, v]) => Math.abs(v)));
+    $('cats').replaceChildren(...(groups.length ? groups.flatMap(([c, v]) => {
+      const open = openCat === c;
+      const btn = h('button', { className: 'bar-row', ariaExpanded: open },
+        h('span', { className: 'name', textContent: `${open ? '▾' : '▸'} ${c}` }), h('span', { textContent: eur(v) }),
+        h('div', { className: 'bar' }, h('i', { style: `width:${(Math.abs(v) / max * 100).toFixed(1)}%` })));
+      btn.onclick = () => { openCat = open ? null : c; render(); };
+      return open ? [btn, h('ul', { className: 'sub' }, ...mine.filter(t => key(t) === c).map(txRow))] : [btn];
+    }) : [h('div', { className: 'empty', textContent: emptyText })]));
+  }
 
   // Buchungen in Abschnitten: erst Einnahmen, dann Ausgaben, dann der Rest
   const q = $('q').value.trim().toUpperCase(), fc = $('fcat').value;
@@ -333,10 +400,11 @@ $('restore').onchange = async e => {
   } catch (err) { alert('Laden fehlgeschlagen: ' + err.message); }
 };
 
+for (const b of document.querySelectorAll('.tile')) b.onclick = () => { view = b.dataset.view; openCat = null; render(); };
 $('q').oninput = render;
 $('fcat').onchange = render;
-$('prev').onclick = () => shiftMonth(-1);
-$('next').onclick = () => shiftMonth(1);
+$('prev').onclick = () => slideMonth(-1);
+$('next').onclick = () => slideMonth(1);
 render();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); // klappt nur über https, lokal egal
