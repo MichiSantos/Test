@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Ausgaben">
+<meta name="theme-color" content="#f4f4f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Ausgaben</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f4f6; --card: #fff; --text: #111; --muted: #6b6b73; --line: #e3e3e8;
+    --accent: #1f7a5a; --neg: #b3261e; --pos: #1f7a5a; --bar: #1f7a5a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #000; --card: #1c1c1e; --text: #f2f2f7; --muted: #9a9aa2; --line: #2c2c2e;
+            --accent: #4cc08f; --neg: #ff6b61; --pos: #4cc08f; --bar: #4cc08f; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, system-ui, sans-serif;
+    padding: env(safe-area-inset-top) 16px calc(96px + env(safe-area-inset-bottom));
+    -webkit-tap-highlight-color: transparent;
+  }
+  button { font: inherit; color: inherit; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; }
+  header h1 { font-size: 20px; margin: 0; text-align: center; flex: 1; }
+  .nav { background: none; border: 0; font-size: 28px; padding: 4px 14px; color: var(--accent); }
+  .card { background: var(--card); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+  .tile { background: var(--card); border-radius: 14px; padding: 12px 14px; }
+  .tile small { color: var(--muted); display: block; font-size: 13px; }
+  .tile b { font-size: 19px; font-variant-numeric: tabular-nums; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 4px 8px; font-weight: 600; }
+  .bar-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 8px 0; font-size: 15px; }
+  .bar-row span:last-of-type { font-variant-numeric: tabular-nums; }
+  .bar { grid-column: 1 / -1; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--bar); border-radius: 3px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li + li { border-top: 1px solid var(--line); }
+  .tx { display: flex; width: 100%; text-align: left; background: none; border: 0; padding: 10px 0; gap: 10px; align-items: center; }
+  .tx div { flex: 1; min-width: 0; }
+  .tx .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tx small { color: var(--muted); font-size: 13px; }
+  .tx .amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .neg { color: var(--neg); } .pos { color: var(--pos); }
+  .neutral { opacity: .5; }
+  .empty { color: var(--muted); text-align: center; padding: 24px 8px; }
+  .actions { display: grid; gap: 8px; }
+  .btn { display: block; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; color: var(--accent); font-weight: 600; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.danger { color: var(--neg); }
+  .fab {
+    position: fixed; right: 20px; bottom: calc(20px + env(safe-area-inset-bottom));
+    width: 58px; height: 58px; border-radius: 50%; border: 0; background: var(--accent); color: #fff;
+    font-size: 32px; line-height: 1; box-shadow: 0 4px 14px rgba(0,0,0,.25);
+  }
+  input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  dialog { border: 0; border-radius: 16px; padding: 20px; width: min(92vw, 420px); background: var(--card); color: var(--text); }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  dialog h3 { margin: 0 0 4px; }
+  dialog p { margin: 0 0 14px; color: var(--muted); }
+  label.f { display: block; margin-bottom: 12px; font-size: 14px; color: var(--muted); }
+  label.f input, label.f select { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 17px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  label.check { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; font-size: 15px; }
+  label.check input { width: 22px; height: 22px; }
+  .row { display: flex; gap: 8px; } .row .btn { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <button class="nav" id="prev" aria-label="Vorheriger Monat">‹</button>
+  <h1 id="month"></h1>
+  <button class="nav" id="next" aria-label="Nächster Monat">›</button>
+</header>
+
+<div class="tiles">
+  <div class="tile"><small>Einnahmen</small><b id="ein" class="pos"></b></div>
+  <div class="tile"><small>Ausgaben</small><b id="aus" class="neg"></b></div>
+  <div class="tile"><small>Investiert</small><b id="inv"></b></div>
+  <div class="tile"><small>Übrig</small><b id="rest"></b></div>
+</div>
+
+<h2>Ausgaben nach Kategorie</h2>
+<div class="card" id="cats"></div>
+
+<h2>Buchungen</h2>
+<div class="card"><ul id="list"></ul></div>
+
+<h2>Daten</h2>
+<div class="actions">
+  <label class="btn primary" for="csv">CSV von der Bank importieren</label>
+  <input type="file" id="csv" accept=".csv,text/csv,text/comma-separated-values" multiple>
+  <button class="btn" id="backup">Sicherungskopie speichern</button>
+  <label class="btn" for="restore">Sicherungskopie laden</label>
+  <input type="file" id="restore" accept=".json,application/json">
+</div>
+
+<button class="fab" id="add" aria-label="Barzahlung hinzufügen">+</button>
+
+<dialog id="addDlg">
+  <form method="dialog" id="addForm">
+    <h3>Manuell hinzufügen</h3>
+    <p>z. B. eine Barzahlung</p>
+    <label class="f">Betrag in €<input name="amount" inputmode="decimal" required placeholder="0,00" pattern="\d+([.,]\d{1,2})?"></label>
+    <label class="f">Kategorie<select name="cat" class="catSelect"></select></label>
+    <label class="f">Datum<input name="date" type="date" required></label>
+    <label class="f">Notiz<input name="note" placeholder="optional"></label>
+    <div class="row">
+      <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
+      <button class="btn primary" value="ok">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="editDlg">
+  <form method="dialog" id="editForm">
+    <h3 id="editName"></h3>
+    <p id="editInfo"></p>
+    <label class="f">Kategorie<select name="cat" class="catSelect"></select></label>
+    <label class="check" id="learnLabel"><input type="checkbox" name="learn" checked> <span id="learnText"></span></label>
+    <div class="row">
+      <button class="btn" value="cancel">Abbrechen</button>
+      <button class="btn primary" value="ok">Speichern</button>
+    </div>
+    <button class="btn danger" value="delete" id="delBtn" style="margin-top:8px;width:100%">Löschen</button>
+  </form>
+</dialog>
+
+<script src="logic.js"></script>
+<script>
+const KEY = 'ausgabentracker-v1';
+// Kein try/catch: bei kaputten Daten lieber Fehler zeigen als mit leeren Daten überschreiben
+let data = JSON.parse(localStorage.getItem(KEY)) || emptyData();
+let month = new Date().toISOString().slice(0, 7);
+let editing = null;
+
+const $ = id => document.getElementById(id);
+const eur = c => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(data)); }
+  catch (e) { alert('Speichern fehlgeschlagen: ' + e.message); }
+}
+
+function shiftMonth(d) {
+  const [y, m] = month.split('-').map(Number);
+  month = new Date(Date.UTC(y, m - 1 + d, 1)).toISOString().slice(0, 7);
+  render();
+}
+
+function render() {
+  const [y, m] = month.split('-').map(Number);
+  $('month').textContent = new Date(y, m - 1).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+  const s = monthSummary(data, month);
+  $('ein').textContent = eur(s.ein);
+  $('aus').textContent = eur(s.aus);
+  $('inv').textContent = eur(s.inv);
+  $('rest').textContent = eur(s.rest);
+  $('rest').className = s.rest < 0 ? 'neg' : 'pos';
+
+  const cats = Object.entries(s.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const max = cats.length ? cats[0][1] : 1;
+  $('cats').replaceChildren(...(cats.length ? cats.map(([c, v]) =>
+    h('div', { className: 'bar-row' }, h('span', { textContent: c }), h('span', { textContent: eur(v) }),
+      h('div', { className: 'bar' }, h('i', { style: `width:${(v / max * 100).toFixed(1)}%` })))
+  ) : [h('div', { className: 'empty', textContent: 'Keine Ausgaben in diesem Monat' })]));
+
+  $('list').replaceChildren(...(s.txs.length ? s.txs.map(t => {
+    const cat = categoryOf(t, data), neutral = CATEGORIES[cat] === 'neutral';
+    const date = new Date(t.date + 'T00:00').toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+    const btn = h('button', { className: 'tx' + (neutral ? ' neutral' : '') },
+      h('div', {}, h('div', { className: 'name', textContent: t.name || t.text }),
+        h('small', { textContent: `${date} · ${cat}${t.src === 'manuell' ? ' · bar' : ''}` })),
+      h('span', { className: 'amt ' + (t.cents < 0 ? 'neg' : 'pos'), textContent: eur(t.cents) }));
+    btn.onclick = () => openEdit(t);
+    return h('li', {}, btn);
+  }) : [h('li', { className: 'empty', textContent: data.tx.length ? 'Keine Buchungen in diesem Monat' : 'Noch keine Daten – importiere unten eine CSV von deiner Bank.' })]));
+}
+
+// Kategorie-Auswahl in beiden Dialogen befüllen
+const groups = { aus: 'Ausgaben', ein: 'Einnahmen', inv: 'Investieren', neutral: 'Zählt nicht' };
+for (const sel of document.querySelectorAll('.catSelect')) {
+  for (const [kind, label] of Object.entries(groups)) {
+    sel.append(h('optgroup', { label }, ...Object.keys(CATEGORIES).filter(c => CATEGORIES[c] === kind).map(c => h('option', { value: c, textContent: c }))));
+  }
+}
+
+// --- Manuell hinzufügen ---
+$('add').onclick = () => {
+  const f = $('addForm');
+  f.reset();
+  f.cat.value = 'Sonstiges';
+  f.date.value = new Date().toISOString().slice(0, 10);
+  $('addDlg').returnValue = '';
+  $('addDlg').showModal();
+};
+$('addDlg').onclose = () => {
+  if ($('addDlg').returnValue !== 'ok') return;
+  const f = $('addForm');
+  const abs = Math.abs(deCents(f.amount.value.replace('.', ',')));
+  const cat = f.cat.value;
+  data.tx.push({ src: 'manuell', id: 'm|' + Date.now() + '|' + Math.random(), date: f.date.value,
+    cents: CATEGORIES[cat] === 'ein' ? abs : -abs, name: f.note.value.trim() || cat, text: '', cat });
+  save();
+  month = f.date.value.slice(0, 7);
+  render();
+};
+
+// --- Kategorie ändern / löschen ---
+function openEdit(t) {
+  editing = t;
+  const f = $('editForm');
+  $('editName').textContent = t.name || t.text;
+  $('editInfo').textContent = `${eur(t.cents)} · ${new Date(t.date + 'T00:00').toLocaleDateString('de-DE')}` + (t.text && t.text !== t.name ? ` · ${t.text}` : '');
+  f.cat.value = categoryOf(t, data);
+  const manual = t.src === 'manuell';
+  $('learnLabel').hidden = manual;
+  f.learn.checked = true;
+  $('learnText').textContent = `Für alle Buchungen von „${t.name || t.text}“ merken`;
+  $('delBtn').hidden = !manual;
+  $('editDlg').returnValue = ''; // Esc schließt ohne neuen Wert, alter würde sonst erneut angewendet
+  $('editDlg').showModal();
+}
+$('editDlg').onclose = () => {
+  const t = editing, f = $('editForm'), action = $('editDlg').returnValue;
+  if (action === 'delete' && confirm('Diese Buchung löschen?')) data.tx = data.tx.filter(x => x !== t);
+  if (action === 'ok') {
+    const cat = f.cat.value;
+    if (t.src === 'manuell') { t.cat = cat; t.cents = (CATEGORIES[cat] === 'ein' ? 1 : -1) * Math.abs(t.cents); }
+    else if (f.learn.checked) { data.rules[merchantKey(t)] = cat; delete t.cat; }
+    else t.cat = cat;
+  }
+  save();
+  render();
+};
+
+// --- CSV-Import ---
+async function readText(file) {
+  const buf = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch { return new TextDecoder('windows-1252').decode(buf); } // Sparkasse exportiert oft in Windows-Zeichensatz
+}
+$('csv').onchange = async e => {
+  const msgs = [];
+  let newest = null;
+  for (const file of e.target.files) {
+    try {
+      const { source, txs } = parseBankFile(await readText(file));
+      const { added, skipped } = mergeTxs(data, txs);
+      msgs.push(`${source}: ${added} neue Buchungen` + (skipped ? `, ${skipped} waren schon da` : ''));
+      for (const t of txs) if (!newest || t.date > newest) newest = t.date;
+    } catch (err) {
+      msgs.push(`${file.name}: ${err.message}`);
+    }
+  }
+  e.target.value = '';
+  save();
+  if (newest) month = newest.slice(0, 7);
+  render();
+  alert(msgs.join('\n'));
+};
+
+// --- Sicherungskopie ---
+$('backup').onclick = () => {
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `ausgaben-backup-${new Date().toISOString().slice(0, 10)}.json` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('restore').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const d = JSON.parse(await file.text());
+    if (!Array.isArray(d.tx) || typeof d.rules !== 'object' || !Array.isArray(d.ownIbans)) throw new Error('Keine gültige Sicherungskopie.');
+    if (!confirm(`Sicherungskopie mit ${d.tx.length} Buchungen laden? Die aktuellen Daten werden ersetzt.`)) return;
+    data = d;
+    save();
+    render();
+  } catch (err) { alert('Laden fehlgeschlagen: ' + err.message); }
+};
+
+$('prev').onclick = () => shiftMonth(-1);
+$('next').onclick = () => shiftMonth(1);
+render();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); // klappt nur über https, lokal egal
+navigator.storage?.persist?.();
+</script>
+</body>
+</html>

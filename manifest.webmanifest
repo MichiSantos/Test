@@ -1,0 +1,9 @@
+{
+  "name": "Ausgaben",
+  "short_name": "Ausgaben",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f4f6",
+  "theme_color": "#1f7a5a",
+  "icons": [{ "src": "icon.png", "sizes": "180x180", "type": "image/png" }]
+}
