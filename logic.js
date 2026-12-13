@@ -183,8 +183,17 @@ function mergeTxs(data, txs) {
 
 // --- Auswertung ---
 
+// Gehalt ab dem 20. ist für den Folgemonat gedacht (kommt Ende November, wird im Dezember ausgegeben)
+const SALARY_FROM_DAY = 20;
+function budgetMonth(tx, data) {
+  const month = tx.date.slice(0, 7);
+  if (Number(tx.date.slice(8, 10)) < SALARY_FROM_DAY || categoryOf(tx, data) !== 'Gehalt') return month;
+  const [y, m] = month.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
 function monthSummary(data, month) { // month = "2026-12"
-  const txs = data.tx.filter(t => t.date.startsWith(month)).sort((a, b) => b.date.localeCompare(a.date));
+  const txs = data.tx.filter(t => budgetMonth(t, data) === month).sort((a, b) => b.date.localeCompare(a.date));
   const s = { ein: 0, aus: 0, inv: 0, byCat: {}, txs };
   for (const t of txs) {
     const cat = categoryOf(t, data), kind = CATEGORIES[cat] || 'aus';
@@ -199,4 +208,4 @@ function monthSummary(data, month) { // month = "2026-12"
 
 function emptyData() { return { tx: [], rules: {}, ownIbans: [] }; }
 
-if (typeof module !== 'undefined') module.exports = { CATEGORIES, parseCsv, parseBankFile, mergeTxs, categoryOf, merchantKey, monthSummary, emptyData, deCents, deDate };
+if (typeof module !== 'undefined') module.exports = { CATEGORIES, parseCsv, parseBankFile, mergeTxs, categoryOf, merchantKey, monthSummary, budgetMonth, emptyData, deCents, deDate };
