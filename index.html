@@ -39,7 +39,12 @@
   .tile small { color: var(--muted); display: block; font-size: 13px; }
   .tile b { font-size: 19px; font-variant-numeric: tabular-nums; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 4px 8px; font-weight: 600; }
-  .bar-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 8px 0; font-size: 15px; }
+  .bar-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; width: 100%; padding: 8px 0; font-size: 15px;
+             background: none; border: 0; text-align: left; cursor: pointer; }
+  .sub { margin: 0 0 8px 14px; padding-left: 10px; border-left: 2px solid var(--line); font-size: 15px; }
+  .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 10px; }
+  .filters input, .filters select { width: 100%; font: inherit; font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  .sec { display: flex; justify-content: space-between; font-weight: 600; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
   .bar-row span:last-of-type { font-variant-numeric: tabular-nums; }
   .bar { grid-column: 1 / -1; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--bar); border-radius: 3px; }
@@ -92,7 +97,11 @@
 <div class="card" id="cats"></div>
 
 <h2>Buchungen</h2>
-<div class="card"><ul id="list"></ul></div>
+<div class="filters">
+  <input id="q" type="search" placeholder="Suchen, z. B. Edeka" aria-label="Buchungen durchsuchen">
+  <select id="fcat" class="catSelect" aria-label="Nach Kategorie filtern"><option value="">Alle Kategorien</option></select>
+</div>
+<div id="list"></div>
 
 <h2>Daten</h2>
 <div class="actions">
@@ -141,6 +150,7 @@ const KEY = 'ausgabentracker-v1';
 let data = JSON.parse(localStorage.getItem(KEY)) || emptyData();
 let month = new Date().toISOString().slice(0, 7);
 let editing = null;
+let openCat = null; // aufgeklappte Kategorie in der Übersicht
 
 const $ = id => document.getElementById(id);
 const eur = c => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -154,8 +164,22 @@ function save() {
 function shiftMonth(d) {
   const [y, m] = month.split('-').map(Number);
   month = new Date(Date.UTC(y, m - 1 + d, 1)).toISOString().slice(0, 7);
+  openCat = null;
   render();
 }
+
+// Wischen nach links = nächster Monat, nach rechts = vorheriger (nur klar waagerechte Wischer, damit Scrollen nicht auslöst)
+let touchX = null, touchY = 0;
+document.addEventListener('touchstart', e => {
+  touchX = e.touches.length === 1 && !e.target.closest('input, select') ? e.touches[0].clientX : null;
+  touchY = e.touches[0].clientY;
+}, { passive: true });
+document.addEventListener('touchend', e => {
+  if (touchX === null || document.querySelector('dialog[open]')) return;
+  const dx = e.changedTouches[0].clientX - touchX, dy = e.changedTouches[0].clientY - touchY;
+  touchX = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) shiftMonth(dx < 0 ? 1 : -1);
+}, { passive: true });
 
 function render() {
   const [y, m] = month.split('-').map(Number);
@@ -167,23 +191,42 @@ function render() {
   $('rest').textContent = eur(s.rest);
   $('rest').className = s.rest < 0 ? 'neg' : 'pos';
 
+  // Kategorie antippen klappt ihre Buchungen darunter auf
   const cats = Object.entries(s.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const max = cats.length ? cats[0][1] : 1;
-  $('cats').replaceChildren(...(cats.length ? cats.map(([c, v]) =>
-    h('div', { className: 'bar-row' }, h('span', { textContent: c }), h('span', { textContent: eur(v) }),
-      h('div', { className: 'bar' }, h('i', { style: `width:${(v / max * 100).toFixed(1)}%` })))
-  ) : [h('div', { className: 'empty', textContent: 'Keine Ausgaben in diesem Monat' })]));
+  $('cats').replaceChildren(...(cats.length ? cats.flatMap(([c, v]) => {
+    const open = openCat === c;
+    const btn = h('button', { className: 'bar-row', ariaExpanded: open },
+      h('span', { textContent: `${open ? '▾' : '▸'} ${c}` }), h('span', { textContent: eur(v) }),
+      h('div', { className: 'bar' }, h('i', { style: `width:${(v / max * 100).toFixed(1)}%` })));
+    btn.onclick = () => { openCat = open ? null : c; render(); };
+    return open ? [btn, h('ul', { className: 'sub' }, ...s.txs.filter(t => categoryOf(t, data) === c).map(txRow))] : [btn];
+  }) : [h('div', { className: 'empty', textContent: 'Keine Ausgaben in diesem Monat' })]));
 
-  $('list').replaceChildren(...(s.txs.length ? s.txs.map(t => {
-    const cat = categoryOf(t, data), neutral = CATEGORIES[cat] === 'neutral';
-    const date = new Date(t.date + 'T00:00').toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
-    const btn = h('button', { className: 'tx' + (neutral ? ' neutral' : '') },
-      h('div', {}, h('div', { className: 'name', textContent: t.name || t.text }),
-        h('small', { textContent: `${date} · ${cat}${t.src === 'manuell' ? ' · bar' : ''}` })),
-      h('span', { className: 'amt ' + (t.cents < 0 ? 'neg' : 'pos'), textContent: eur(t.cents) }));
-    btn.onclick = () => openEdit(t);
-    return h('li', {}, btn);
-  }) : [h('li', { className: 'empty', textContent: data.tx.length ? 'Keine Buchungen in diesem Monat' : 'Noch keine Daten – importiere unten eine CSV von deiner Bank.' })]));
+  // Buchungen in Abschnitten: erst Einnahmen, dann Ausgaben, dann der Rest
+  const q = $('q').value.trim().toUpperCase(), fc = $('fcat').value;
+  const shown = s.txs.filter(t => (!fc || categoryOf(t, data) === fc) && (!q || `${t.name} ${t.text}`.toUpperCase().includes(q)));
+  const sections = [['ein', 'Einnahmen'], ['aus', 'Ausgaben'], ['inv', 'Investiert'], ['neutral', 'Umbuchungen (zählen nicht)']]
+    .map(([kind, label]) => [label, shown.filter(t => (CATEGORIES[categoryOf(t, data)] || 'aus') === kind)])
+    .filter(([, txs]) => txs.length);
+  const emptyMsg = !data.tx.length ? 'Noch keine Daten – importiere unten eine CSV von deiner Bank.'
+    : q || fc ? 'Keine passenden Buchungen in diesem Monat' : 'Keine Buchungen in diesem Monat';
+  $('list').replaceChildren(...(sections.length ? sections.map(([label, txs]) =>
+    h('div', { className: 'card' },
+      h('div', { className: 'sec' }, h('span', { textContent: label }), h('span', { textContent: eur(txs.reduce((a, t) => a + t.cents, 0)) })),
+      h('ul', {}, ...txs.map(txRow)))
+  ) : [h('div', { className: 'card empty', textContent: emptyMsg })]));
+}
+
+function txRow(t) {
+  const cat = categoryOf(t, data), neutral = CATEGORIES[cat] === 'neutral';
+  const date = new Date(t.date + 'T00:00').toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+  const btn = h('button', { className: 'tx' + (neutral ? ' neutral' : '') },
+    h('div', {}, h('div', { className: 'name', textContent: t.name || t.text }),
+      h('small', { textContent: `${date} · ${cat}${t.src === 'manuell' ? ' · bar' : ''}` })),
+    h('span', { className: 'amt ' + (t.cents < 0 ? 'neg' : 'pos'), textContent: eur(t.cents) }));
+  btn.onclick = () => openEdit(t);
+  return h('li', {}, btn);
 }
 
 // Kategorie-Auswahl in beiden Dialogen befüllen
@@ -290,6 +333,8 @@ $('restore').onchange = async e => {
   } catch (err) { alert('Laden fehlgeschlagen: ' + err.message); }
 };
 
+$('q').oninput = render;
+$('fcat').onchange = render;
 $('prev').onclick = () => shiftMonth(-1);
 $('next').onclick = () => shiftMonth(1);
 render();
