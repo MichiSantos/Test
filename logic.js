@@ -53,8 +53,11 @@ function autoCategory(tx, ownIbans) {
   if (tx.src === 'sk') {
     if (tx.bic === 'TRBKDEBBXXX') return 'Umbuchung'; // Gegenkonto ist Trade Republic
     if (tx.iban && ownIbans.includes(tx.iban)) return 'Umbuchung';
+  }
+  // Gehalt: Stichwort in Buchungstext, Name oder Verwendungszweck, nur bei Gutschriften, bei beiden Banken
+  if (tx.cents > 0 && /LOHN(?!STEUER)|GEHALT|BEZÜGE|BEZUEGE|ENTGELTABRECHNUNG/.test(`${hay} ${(tx.bookingText || '').toUpperCase()}`)) return 'Gehalt';
+  if (tx.src === 'sk') {
     const bt = tx.bookingText.toUpperCase();
-    if (/LOHN|GEHALT|BEZÜGE|BEZUEGE/.test(bt)) return 'Gehalt';
     if (/WERTPAPIER/.test(bt)) return 'Investieren';
     if (/ENTGELT|ABSCHLUSS/.test(bt)) return 'Gebühren';
     if (/BARGELD|GAA|GELDAUTOMAT/.test(bt)) return 'Bargeldabhebung';
@@ -150,7 +153,7 @@ function parseTradeRepublic(rows) {
       // Gebühren und Steuern stehen in eigenen Spalten, gehören aber zur selben Geldbewegung
       cents: Math.round((Number(r.amount) + Number(r.fee || 0) + Number(r.tax || 0)) * 100),
       name: r.name || r.counterparty_name || '',
-      text: r.description || '',
+      text: [r.description, r.payment_reference].filter(Boolean).join(' · '), // Verwendungszweck z. B. "Lohn 11/2026"
       type: r.type,
       trCategory: r.category,
       mcc: r.mcc_code,
@@ -167,16 +170,17 @@ function parseBankFile(text) {
   throw new Error('Unbekanntes Dateiformat. Erwartet wird der CSV-Export von Sparkasse oder Trade Republic.');
 }
 
-// Fügt neue Buchungen hinzu, überspringt schon vorhandene. Gibt Anzahl neu/doppelt zurück.
+// Fügt neue Buchungen hinzu, frischt schon vorhandene auf. Gibt Anzahl neu/schon da zurück.
 function mergeTxs(data, txs) {
-  const ids = new Set(data.tx.map(t => t.id));
+  const byId = new Map(data.tx.map(t => [t.id, t]));
   let added = 0;
   for (const tx of txs) {
-    if (ids.has(tx.id)) continue;
-    ids.add(tx.id);
+    if (tx.account && !data.ownIbans.includes(tx.account)) data.ownIbans.push(tx.account);
+    // Schon vorhanden: mit frisch eingelesenen Angaben auffrischen; eigene Kategorie (cat) bleibt, da der Import keine setzt
+    if (byId.has(tx.id)) { Object.assign(byId.get(tx.id), tx); continue; }
+    byId.set(tx.id, tx);
     data.tx.push(tx);
     added++;
-    if (tx.account && !data.ownIbans.includes(tx.account)) data.ownIbans.push(tx.account);
   }
   return { added, skipped: txs.length - added };
 }
